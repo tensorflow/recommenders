@@ -101,8 +101,14 @@ class HardNegativeMining(tf.keras.layers.Layer):
     # For each query, get the indices of the logits which have the highest
     # k + 1 logit values, including the highest k negative logits and one true
     # logit.
+    # tf.where keeps this valid in float16, where MAX_FLOAT overflows to inf
+    # and labels * inf would give NaN for every negative.
+    logits = tf.convert_to_tensor(logits)
+    max_value = min(MAX_FLOAT, logits.dtype.max / 100.0)
     _, col_indices = tf.nn.top_k(
-        logits + labels * MAX_FLOAT, k=num_sampled, sorted=False)
+        tf.where(labels > 0, tf.cast(max_value, logits.dtype), logits),
+        k=num_sampled,
+        sorted=False)
 
     # Gather sampled logits and corresponding labels.
     logits = _gather_elements_along_row(logits, col_indices)
@@ -138,13 +144,16 @@ class RemoveAccidentalHits(tf.keras.layers.Layer):
     positive_indices = tf.math.argmax(labels, axis=1)
     positive_candidate_ids = tf.gather(candidate_ids, positive_indices)
 
-    duplicate = tf.cast(
+    duplicate = tf.logical_and(
         tf.equal(positive_candidate_ids, tf.transpose(candidate_ids)),
-        labels.dtype
+        tf.logical_not(labels > 0),
     )
-    duplicate = duplicate - labels
 
-    return logits + duplicate * MIN_FLOAT
+    # tf.where keeps this valid in float16, where MIN_FLOAT overflows to -inf
+    # and 0 * -inf would give NaN for every logit that is not a duplicate.
+    logits = tf.convert_to_tensor(logits)
+    min_value = max(MIN_FLOAT, logits.dtype.min / 100.0)
+    return tf.where(duplicate, logits + tf.cast(min_value, logits.dtype), logits)
 
 
 class SamplingProbablityCorrection(tf.keras.layers.Layer):

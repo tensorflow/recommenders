@@ -100,6 +100,51 @@ class LossTest(tf.test.TestCase, parameterized.TestCase):
                                                                    col_idx])
 
 
+class LossFloat16Test(tf.test.TestCase):
+  """Loss layers keep float16 logits finite."""
+
+  def setUp(self):
+    super().setUp()
+    self._policy = tf.keras.mixed_precision.global_policy()
+    tf.keras.mixed_precision.set_global_policy("mixed_float16")
+
+  def tearDown(self):
+    tf.keras.mixed_precision.set_global_policy(self._policy)
+    super().tearDown()
+
+  def test_remove_accidental_hits_float16(self):
+    labels = tf.eye(3, 4)
+    logits = tf.constant(
+        [[1.0, 2.0, 0.5, 0.1], [0.3, 1.5, 0.2, 0.9], [0.4, 0.6, 2.2, 0.7]],
+        dtype=tf.float16)
+    # Columns 0 and 2 share id "a", so they are accidental hits for each
+    # other in rows 0 and 2.
+    candidate_ids = tf.constant(["a", "b", "a", "d"])
+
+    out_logits = loss.RemoveAccidentalHits()(
+        labels, logits, candidate_ids).numpy()
+
+    self.assertFalse(np.isnan(out_logits).any())
+    self.assertLess(out_logits[0, 2], -100.0)
+    self.assertLess(out_logits[2, 0], -100.0)
+    unchanged = np.ones((3, 4), dtype=bool)
+    unchanged[0, 2] = unchanged[2, 0] = False
+    self.assertAllClose(out_logits[unchanged], logits.numpy()[unchanged])
+
+  def test_hard_negative_mining_float16(self):
+    labels = tf.eye(2, 5)
+    logits = tf.constant(
+        [[0.1, 0.9, 0.3, 0.8, 0.2], [0.7, 0.4, 0.6, 0.1, 0.5]],
+        dtype=tf.float16)
+
+    out_logits, out_labels = loss.HardNegativeMining(2)(logits, labels)
+
+    self.assertFalse(np.isnan(out_logits.numpy()).any())
+    self.assertAllClose(np.sort(out_logits.numpy(), axis=1),
+                        [[0.1, 0.8, 0.9], [0.4, 0.6, 0.7]], atol=1e-3)
+    self.assertAllClose(out_labels.numpy().sum(axis=1), [1.0, 1.0])
+
+
 class SamplingProbabilityCorrectionTest(
     tf.test.TestCase, parameterized.TestCase):
   """Loss layers tests."""

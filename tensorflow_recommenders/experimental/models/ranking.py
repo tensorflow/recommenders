@@ -189,7 +189,7 @@ class Ranking(models.Model):
       raise ValueError(
           "Inputs should be either a tuple of (features, labels), "
           "or a tuple of (features, labels, sample weights). "
-          "Got a length {len(inputs)} tuple instead: {inputs}."
+          f"Got a length {len(inputs)} tuple instead: {inputs}."
       )
 
     outputs = self(features, training=training)  # pyrefly: ignore[not-callable]
